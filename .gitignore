@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Written by deploy/generate-env.sh: this machine's uid, display, X cookie and
+# audio socket, plus every setting at whatever this machine has it set to.
+# The script regenerates it, so nothing here needs committing.
+deploy/.env
+deploy/cpu-online
+
+# Backend state.  BLAZE_DATA defaults to ./data, so running the backend
+# outside a container from a checkout drops the SQLite database and the
+# redirector's freshly generated private key here.  Neither belongs in git.
+data/
+*.pem
+*.db
+*.sqlite
+*.sqlite3
+
+# The repack archive is never part of this repository.
+*.7z

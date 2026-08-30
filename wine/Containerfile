@@ -1,0 +1,87 @@
+# Debian, not Ubuntu: WineHQ stopped building i386 after Ubuntu 25.04, and both
+# game binaries are Win32.
+FROM docker.io/library/debian:13-slim
+
+ARG DXVK_VER=3.1
+ARG WINETRICKS_VER=20260125
+# ARG, so it stays out of the environment the game inherits.
+ARG DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8
+
+# staging, for esync/fsync.  With neither, every Win32 wait is a round-trip to
+# the single-threaded wineserver, and the engine makes enough of them to bury
+# the host's scheduler.
+#
+# The codename comes from the base image, so FROM is the only place it is
+# written down.
+#
+# xvfb is the dedicated server's private display and the only X server here;
+# clients render through wine's own Wayland driver.  X cannot leave the image
+# regardless, since wine-staging Depends on libx11-6 and libxkbcommon0.
+#
+# procps for pkill, which is how the all-in-one role stops the game, and which
+# -slim leaves out.  The libraries after it are the useful part of wine's
+# Recommends without the 112 desktop packages the game never reaches; i386 as
+# well, because the game runs on the 32-bit wine.
+RUN dpkg --add-architecture i386 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && install -d -m 0755 /etc/apt/keyrings \
+    && curl -fsSL -o /etc/apt/keyrings/winehq-archive.key \
+        https://dl.winehq.org/wine-builds/winehq.key \
+    && . /etc/os-release \
+    && curl -fsSL -o "/etc/apt/sources.list.d/winehq-$VERSION_CODENAME.sources" \
+        "https://dl.winehq.org/wine-builds/$ID/dists/$VERSION_CODENAME/winehq-$VERSION_CODENAME.sources" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        winehq-staging \
+        cabextract procps xz-utils \
+        xvfb xfonts-base vulkan-tools fonts-liberation \
+        mesa-vulkan-drivers mesa-vulkan-drivers:i386 \
+        libvulkan1 libvulkan1:i386 \
+        libgl1 libgl1:i386 libegl1 libegl1:i386 libgbm1 libgbm1:i386 \
+        libfontconfig1 libfontconfig1:i386 libfreetype6 libfreetype6:i386 \
+        libgnutls30t64 libgnutls30t64:i386 \
+        libxrandr2 libxrandr2:i386 libxi6 libxi6:i386 \
+        libxcursor1 libxcursor1:i386 libxfixes3 libxfixes3:i386 \
+        libxrender1 libxrender1:i386 libxcomposite1 libxcomposite1:i386 \
+        libxinerama1 libxinerama1:i386 libxxf86vm1 libxxf86vm1:i386 \
+        libsdl2-2.0-0 libsdl2-2.0-0:i386 \
+    && rm -rf /var/lib/apt/lists/*
+
+# wine-mono, or every new prefix puts up an "install Mono?" dialog, which on a
+# dedicated server lands on an Xvfb nobody is watching.  The unpacked tarball
+# rather than the MSI: mscoree looks for the directory and shares one copy,
+# where the MSI expands 218 MiB into each of the six-plus prefixes this stack
+# builds.  The version is read out of the wine build because it changes almost
+# every release and winehq-staging is unpinned.
+RUN cpl="$(find /opt -name appwiz.cpl -print -quit)" \
+    && ver="$(tr -d '\0' < "$cpl" \
+              | grep -m1 -oE 'wine-mono-[0-9.]+-x86\.msi' | cut -d- -f3)" \
+    && mkdir -p /usr/share/wine/mono \
+    && curl -fsSL "https://dl.winehq.org/wine/wine-mono/$ver/wine-mono-$ver-x86.tar.xz" \
+        | tar -xJ -C /usr/share/wine/mono \
+    && [ -d "/usr/share/wine/mono/wine-mono-$ver" ]
+
+# Native d3dcompiler_43 for the client; wine's shader reflection is a stub.
+RUN curl -fsSL -o /usr/local/bin/winetricks \
+        "https://raw.githubusercontent.com/Winetricks/winetricks/${WINETRICKS_VER}/src/winetricks" \
+    && chmod 0755 /usr/local/bin/winetricks
+
+# Direct3D 11 on Vulkan.  Only the three DLLs ensure_prefix installs, both
+# architectures.  DXVK_VERSION sits here rather than with the ARGs above so
+# that changing it does not invalidate the wine layer.
+ENV DXVK_VERSION=${DXVK_VER}
+RUN curl -fsSL -o /tmp/dxvk.tar.gz \
+        "https://github.com/doitsujin/dxvk/releases/download/v${DXVK_VER}/dxvk-${DXVK_VER}.tar.gz" \
+    && mkdir -p /opt/dxvk \
+    && tar -xzf /tmp/dxvk.tar.gz -C /opt/dxvk --strip-components=1 --wildcards \
+        'dxvk-*/x32/d3d11.dll' 'dxvk-*/x32/d3d10core.dll' 'dxvk-*/x32/dxgi.dll' \
+        'dxvk-*/x64/d3d11.dll' 'dxvk-*/x64/d3d10core.dll' 'dxvk-*/x64/dxgi.dll' \
+    && rm /tmp/dxvk.tar.gz \
+    && install -d -m 0777 /data
+
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/bf3-launch
+
+ENTRYPOINT ["/usr/local/bin/bf3-launch"]
+CMD ["help"]

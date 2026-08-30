@@ -1,0 +1,21 @@
+# Stdlib only, so there is nothing to install.
+FROM docker.io/library/python:3.12-alpine
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    BLAZE_DATA=/data
+
+WORKDIR /app
+COPY blaze/ /app/blaze/
+
+# Everything mutable lives on the volume; /app is never written to.
+RUN mkdir -p /data && chmod 0777 /data
+VOLUME ["/data"]
+
+# redirector, client hub, server hub
+EXPOSE 42127/tcp 10041/tcp 10071/tcp
+
+# Unprivileged; nothing here binds below 1024.
+USER 1000:1000
+
+ENTRYPOINT ["python", "-m", "blaze"]

@@ -1,0 +1,8 @@
+# Unpacks the repack into the game volumes.
+FROM docker.io/library/alpine:3.20
+
+RUN apk add --no-cache p7zip curl tar coreutils
+
+COPY --chmod=0755 install.sh /usr/local/bin/install
+
+ENTRYPOINT ["/usr/local/bin/install"]
