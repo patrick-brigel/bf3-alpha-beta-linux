@@ -7,6 +7,13 @@ so the games have something to connect to.
 Built to use Wine and DXVK. You need the AIO repack archive; this
 repository is the tooling that runs it.
 
+![Battlefield 3 Open Beta running on Linux, with the dedicated server's log in
+a terminal behind the game window](docs/screenshot.webp)
+
+*Operation Métro on the Open Beta. The terminal is the dedicated server's
+container log; the game is a second container, and both are talking to the
+backend in a third.*
+
 ---
 
 ## What you need
