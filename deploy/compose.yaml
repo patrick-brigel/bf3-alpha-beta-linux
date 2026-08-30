@@ -36,6 +36,11 @@ x-game-env: &game-env
   BF3_ALL_UNLOCKS: "${BF3_ALL_UNLOCKS:-0}"
   # Extra client settings, appended to the command line as written.
   BF3_CLIENT_EXTRA: "${BF3_CLIENT_EXTRA:-}"
+  # auto | wayland | x11.  auto uses wine's Wayland driver wherever the
+  # session has a socket; x11 draws through XWayland instead, which is what
+  # gets the window manager's own titlebar back.  See "How the game reaches
+  # your screen" in the README.
+  BF3_GRAPHICS_DRIVER: "${BF3_GRAPHICS_DRIVER:-auto}"
   BF3_SCORE_FACTOR: "${BF3_SCORE_FACTOR:-25}"
   SERVER_SETTLE: "${SERVER_SETTLE:-15}"
   BF3_PLAYER_SLUG: "${LOGIN_TOKEN:-Player1}"

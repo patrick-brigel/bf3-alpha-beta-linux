@@ -314,6 +314,7 @@ nature — a second player, and a second server.
 | `BF3_SCORE_FACTOR` | `25` | Beta only: multiplies every score awarded (the build ships at 2) |
 | `BF3_GAME_REPORTS` | `1` | Beta only: `0` stops stats being recorded |
 | `BF3_SERVER_WINDOW` | `0` | `1` shows the dedicated server's own window |
+| `BF3_GRAPHICS_DRIVER` | `auto` | How the client draws: `auto`, `wayland`, or `x11` to go through XWayland and get your window manager's titlebar |
 | `SERVER_SETTLE` | `15` | Seconds to wait before the client joins |
 | `GAME_PORT` | `25100` / `25200` | Game port |
 | `BF3_ARCHIVE_DIR` | `~/Downloads` | Where the repack archive is |
@@ -435,6 +436,22 @@ Anything holding them can read every keystroke you type in any window,
 screenshot the session and synthesise input, so treat that container as
 trusted with your desktop.
 
+What the Wayland path costs is the window frame. `winewayland.drv` asks for no
+server-side decoration, so wine draws the titlebar itself, in the Windows 2000
+look, and no desktop setting reaches it — the compositor never decorates that
+window. `BF3_GRAPHICS_DRIVER=x11` draws through XWayland instead, and then the
+window is the window manager's to decorate like any other, so KDE puts Breeze
+on it:
+
+```sh
+BF3_GRAPHICS_DRIVER=x11 podman compose --profile beta up
+```
+
+Put it in `.env` to keep it; `./generate-env.sh` carries it across a re-run.
+The trade is the paragraph above: on that path the client is using your X
+socket and cookie again. It matters least in fullscreen, where there is no
+frame to look at either way.
+
 The dedicated server is the exception, and the only thing here still rendering
 through X. It creates an 800x600 window it never shows and blocks until it has
 one, so it gets a throwaway **Xvfb**. Under the `-server` profiles that Xvfb
@@ -457,6 +474,12 @@ you run renders through it except that Xvfb.
 **No window appears, but you can hear the game.** Run `./generate-env.sh`
 again — it finds your session, and both the Wayland socket and the X cookie
 move between logins.
+
+**The window has a grey Windows 2000 titlebar instead of your desktop's.**
+That is wine drawing its own frame, which is what its Wayland driver does.
+Set `BF3_GRAPHICS_DRIVER=x11` in `.env` to draw through XWayland and let your
+window manager decorate it — see "How the game reaches your screen" for what
+that path costs.
 
 **The game exits about twenty seconds in.** Check `deploy/cpu-online` contains
 something like `0-7`. `./generate-env.sh` writes that file.

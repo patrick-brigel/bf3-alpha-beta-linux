@@ -39,6 +39,7 @@ BF3_SCORE_FACTOR="${BF3_SCORE_FACTOR:-25}"     # beta only: multiplies every sco
 SERVER_SETTLE="${SERVER_SETTLE:-15}"     # extra seconds after server port opens before client joins
 SERVER_ID="${SERVER_ID:-1}"              # 2, 3, ... to run more servers side by side
 BF3_CLIENT_EXTRA="${BF3_CLIENT_EXTRA:-}"  # extra settings for the game client
+BF3_GRAPHICS_DRIVER="${BF3_GRAPHICS_DRIVER:-auto}"  # auto | wayland | x11
 # -------------------------------------------------------------------------------
 
 # The name the game shows and the account the client logs into: username plus
@@ -65,8 +66,9 @@ DXVK_VERSION="${DXVK_VERSION:-none}"     # set by the image; see wine/Containerf
 export WINEDLLOVERRIDES="dinput8=b${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 
 # wine reads its display driver from the registry, not the environment, so
-# this is written into each prefix.  X11 is the fallback; the Wayland check
-# below overrides it when the host has a socket to talk to.
+# this is written into each prefix.  X11 is the fallback; the block below
+# picks Wayland when the host has a socket to talk to, unless
+# BF3_GRAPHICS_DRIVER names one.
 GRAPHICS_DRIVER=x11
 
 # Treats every weapon, attachment and rank as owned and ignores the stored
@@ -132,7 +134,23 @@ WAYLAND_SOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${WAYLAND_DISPLAY:-wayland-
 
 # Wayland wherever there is one to talk to.  wine's own driver is measured
 # working for both builds, and then nothing here renders through X.
-[ -n "$WAYLAND_SOCK" ] && GRAPHICS_DRIVER=wayland
+#
+# BF3_GRAPHICS_DRIVER=x11 goes back through XWayland instead, and the reason
+# to is the window frame: winewayland.drv requests no server-side decoration,
+# so wine draws the titlebar itself and it comes up in the Win2000 look no
+# window manager setting reaches.  Under X11 the window is the window
+# manager's to decorate, so KDE puts a Breeze titlebar on it like any other
+# window.  The cost is that the client is back to needing your X socket and
+# cookie, which is what the Wayland default was for.
+auto_graphics_driver() { [ -n "$WAYLAND_SOCK" ] && GRAPHICS_DRIVER=wayland; }
+case "$BF3_GRAPHICS_DRIVER" in
+x11)      GRAPHICS_DRIVER=x11 ;;
+wayland)  GRAPHICS_DRIVER=wayland ;;
+auto|"")  auto_graphics_driver ;;
+*)  log "WARNING: BF3_GRAPHICS_DRIVER='$BF3_GRAPHICS_DRIVER' is not auto,"
+    log "         wayland or x11.  Choosing one as if it were auto."
+    auto_graphics_driver ;;
+esac
 
 wait_tcp() {  # wait_tcp <name> <port> <timeout_s>
     local name="$1" port="$2" timeout="$3" i
@@ -262,6 +280,13 @@ ensure_client_display() {
     if [ -n "${DISPLAY:-}" ] && [ -e "/tmp/.X11-unix/X${DISPLAY#:}" ]; then
         log "Display: the host's X session $DISPLAY."
         return 0
+    fi
+    if [ -n "$WAYLAND_SOCK" ]; then
+        log "ERROR: BF3_GRAPHICS_DRIVER=x11, but no X session was found here."
+        log "       That path draws through XWayland, so the host needs one"
+        log "       running.  Set BF3_GRAPHICS_DRIVER=auto to go back to"
+        log "       wine's Wayland driver, which this session does have."
+        return 1
     fi
     log "ERROR: no display to draw on: no Wayland socket is mounted here and"
     log "       no X session was found.  Run deploy/generate-env.sh from inside"
