@@ -27,7 +27,8 @@ NVIDIA container toolkit and a CDI device added to `compose.yaml`.
 ## Getting started
 
 ```sh
-cd deploy
+git clone https://github.com/patrick-brigel/bf3-alpha-beta-linux.git
+cd bf3-alpha-beta-linux/deploy
 ./generate-env.sh
 podman compose --profile install up
 podman compose --profile beta up
@@ -176,7 +177,8 @@ it, so a spare box, a NAS or a VPS can run it on its own, and nobody has to
 install the repack there:
 
 ```sh
-cd deploy
+git clone https://github.com/patrick-brigel/bf3-alpha-beta-linux.git
+cd bf3-alpha-beta-linux/deploy
 ./generate-env.sh          # then put this machine's address in BLAZE_IP
 podman compose --profile blaze up -d
 ```
