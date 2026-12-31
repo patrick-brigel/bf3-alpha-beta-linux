@@ -400,6 +400,9 @@ class Registry:
     def player(self, persona_id: int) -> Player | None:
         return self._players.get(persona_id)
 
+    def player_count(self) -> int:
+        return sum(player.online for player in self._players.values())
+
     def player_by_session(self, session_key: str) -> Player | None:
         for player in self._players.values():
             if player.session_key == session_key:

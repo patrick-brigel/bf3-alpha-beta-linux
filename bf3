@@ -1,0 +1,292 @@
+#!/bin/bash
+# Battlefield 3 Alpha and Beta, as systemd user services.
+#
+#   ./bf3 install [ARCHIVE]        build, set up and unpack; again to update
+#   ./bf3 install --backend        only the backend, no games
+#   ./bf3 play alpha|beta [NAME]   join the game on your network, or host it
+#   ./bf3 join alpha|beta [NAME]   only join, never host
+#   ./bf3 host [alpha|beta] [N]    host in the background; N for more servers
+#   ./bf3 stop                     stop everything
+#   ./bf3 logs                     follow every log
+#   ./bf3 stats [PLAYER|players|games] [--title alpha|beta]
+#   ./bf3 unlock PLAYER [--title alpha|beta]
+#   ./bf3 uninstall [--careers]    careers are kept unless you say so
+#
+# Settings: ~/.config/bf3/bf3.env
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+CONFIG="$HOME/.config/bf3"
+UNITS="$HOME/.config/containers/systemd/bf3"
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+ARCHIVE="$HOME/Downloads/Battlefield 3 Alpha-Beta AIO Repack v3.7z"
+SERVICES=(bf3-backend.service 'bf3-*-server@*.service' 'bf3-*-client@*.service')
+
+die() { echo "bf3: $*" >&2; exit 1; }
+usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$REPO/bf3"; }
+sc() { systemctl --user "$@"; }
+setting() { sed -n "s/^$1=//p" "$CONFIG/bf3.env" | tail -n 1; }
+title() { case "${1:-}" in alpha|beta) ;; *) die "which one, alpha or beta?" ;; esac; }
+installed() { [ -e "$UNITS" ] && [ -f "$CONFIG/bf3.env" ] || die "run ./bf3 install first"; }
+
+write_config() {
+    mkdir -p "$CONFIG"
+    # The engine crashes past 32 hardware threads, so the game is shown 8.
+    local cpus
+    cpus="$(nproc --all)"
+    [ -f "$CONFIG/cpu-online" ] || echo "0-$(((cpus < 8 ? cpus : 8) - 1))" > "$CONFIG/cpu-online"
+    [ -f "$CONFIG/bf3.env" ] || cat > "$CONFIG/bf3.env" <<EOF
+# Settings for BF3 Alpha/Beta.  They apply the next time something starts.
+# Values are taken as written: no quotes, no comments behind them.
+
+# You play as LOGIN_TOKEN@LOGIN_HOST, and that name is your career.
+LOGIN_TOKEN=$(id -un)
+LOGIN_HOST=$(uname -n | cut -d. -f1)
+
+# Where the backend is.  "auto" looks on your local networks and hosts on this
+# machine if there is none.  An address fixes it: 127.0.0.1 to play alone, or the
+# host's LAN or VPN address on every machine.  Never a public one.
+# Run "./bf3 stop" after changing it.
+BLAZE_IP=auto
+# 1 joins any running game; "./bf3 stats games" lists the ids of the others.
+GAME_ID=1
+
+SERVER_NAME=BF3 ($(id -un))
+# Remote admin (RCON); empty leaves it off.
+ADMIN_PASSWORD=
+# The Beta server's map: Levels/MP_007/MP_007 (Caspian Border) or
+# Levels/MP_Subway/MP_Subway (Operation Metro).  Empty is the build's default.
+BF3_LEVEL=
+# The Beta server's mode: ConquestLarge0, RushLarge0, TeamDeathmatch0 or SquadRush0
+BF3_GAMEMODE=
+# Beta: every score is multiplied by this.  The build ships at 2.
+BF3_SCORE_FACTOR=25
+# 1 hands out every unlock, whatever the career says.
+BF3_ALL_UNLOCKS=0
+EOF
+}
+
+install() {
+    local backend=0 archive="$ARCHIVE" image
+    case "${1:-}" in
+    --backend) backend=1 ;;
+    ?*) archive="$(realpath -e "$1")" || die "no such archive: $1" ;;
+    esac
+
+    podman build -t localhost/bf3-backend "$REPO/backend"
+    if [ "$backend" = 0 ]; then
+        for image in installer game; do
+            podman build -t "localhost/bf3-$image" "$REPO/$image"
+        done
+        local mount=()
+        [ -f "$archive" ] && mount=(-v "$archive:/archive.7z:ro")
+        podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --security-opt=label=disable -e BF3_SKIP_CHECKSUM "${mount[@]}" \
+            -v bf3-alpha:/vol/alpha -v bf3-beta:/vol/beta \
+            -v bf3-beta-server:/vol/beta-server localhost/bf3-installer
+    fi
+
+    write_config
+    mkdir -p "$(dirname "$UNITS")"
+    ln -sfn "$REPO/quadlet" "$UNITS"
+    sc daemon-reload
+    sc cat bf3-backend.service >/dev/null \
+        || die "systemd did not pick up the units; is podman 5.3 or newer?"
+    echo
+    echo "Installed.  Settings are in $CONFIG/bf3.env"
+    if [ "$backend" = 1 ]; then echo "Start it with: ./bf3 host"
+    else echo "Play with: ./bf3 play beta"; fi
+}
+
+# --- where the backend is -----------------------------------------------------
+BLAZE_IP=""
+FOUND=0
+
+active() { [ -n "$(sc list-units --plain --no-legend --state=active,activating "${SERVICES[@]}")" ]; }
+look() { podman run --rm --network=host localhost/bf3-backend "$@"; }
+use_backend() { BLAZE_IP="$1"; echo "BLAZE_IP=$1" > "$RUNTIME/bf3-blaze.env"; }
+
+# Whether the backend belongs on this machine: BLAZE_IP is one of its addresses,
+# or BLAZE_BIND says to listen on another one.
+backend_is_here() {
+    [ "$(setting BLAZE_IP)" != auto ] && [ -n "$(setting BLAZE_BIND)" ] && return
+    grep -qwF -- "$BLAZE_IP" <<< "$(ip -o addr)"
+}
+
+search() {  # search <title>
+    local own found
+    read -r own found _ < <(look --find --title "$1") || die "could not search your network"
+    [ -z "$found" ] || FOUND=1
+    use_backend "${found:-$own}"
+}
+
+# Settle on a backend, for the units to read.  Whatever is running already has
+# one, and stays with it.
+locate() {  # locate <title>
+    BLAZE_IP="$(setting BLAZE_IP)"
+    if [ "$BLAZE_IP" != auto ]; then FOUND=1; use_backend "$BLAZE_IP"
+    elif active && [ -f "$RUNTIME/bf3-blaze.env" ]; then
+        FOUND=1
+        BLAZE_IP="$(sed -n 's/^BLAZE_IP=//p' "$RUNTIME/bf3-blaze.env")"
+    else
+        echo "Looking for a game on your network..."
+        search "$1"
+        [ "$FOUND" = 0 ] || echo "Found one at $BLAZE_IP."
+    fi
+}
+
+# Start the backend here.  Two machines that started together have both found
+# nothing, so look again: every search picks the same one, and the other gives way.
+start_backend() {  # start_backend <title>
+    sc -q is-active bf3-backend.service && return
+    STARTED+=(bf3-backend.service)
+    sc start bf3-backend.service || die "the backend did not start; see ./bf3 logs"
+    [ "$FOUND" = 0 ] || return 0
+    local own="$BLAZE_IP"
+    echo "None found, so this machine hosts, at $own."
+    sleep 4
+    search "$1"
+    [ "$BLAZE_IP" != "$own" ] || return 0
+    echo "$BLAZE_IP started at the same time and hosts instead."
+    sc stop bf3-backend.service
+    STARTED=()
+}
+
+# Whether the backend elsewhere has a game with room.  Its host may still be
+# loading one, so this waits up to two minutes.
+wait_game() {  # wait_game <title>
+    local games i
+    for ((i = 0; i < 30; i++)); do
+        read -r games _ < <(look --status "$BLAZE_IP" --title "$1") \
+            || die "no backend answers at $BLAZE_IP"
+        [ "$games" = 0 ] || return 0
+        [ "$i" != 0 ] || echo "No $1 game there yet; waiting up to two minutes..."
+        sleep 4
+    done
+    return 1
+}
+
+# --- playing ------------------------------------------------------------------
+# Your display and audio, as podman arguments for the client.  Found at every
+# start, because the sockets move between logins.
+write_session() {
+    local args wayland="$RUNTIME/${WAYLAND_DISPLAY:-wayland-0}"
+    [ -S "$wayland" ] || die "no Wayland display; run this from inside your Wayland session"
+    args=("-v=$wayland:$RUNTIME/wayland-0" -e=WAYLAND_DISPLAY=wayland-0
+          "-e=XDG_RUNTIME_DIR=$RUNTIME")
+    [ -d "$RUNTIME/pulse" ] && args+=("-v=$RUNTIME/pulse:$RUNTIME/pulse"
+                                      "-e=PULSE_SERVER=unix:$RUNTIME/pulse/native")
+    echo "BF3_SESSION=${args[*]}" > "$RUNTIME/bf3-session.env"
+}
+
+STARTED=()
+CLIENT=""
+LOGS=""
+others_playing() {
+    local players
+    read -r _ players < <(look --status "$BLAZE_IP" 2>/dev/null) && [ "$players" -gt 0 ]
+}
+# Stop only what this call started, so quitting never ends a hosted game; and
+# not even that while others are in it.
+finish() {
+    trap '' INT TERM HUP; trap - EXIT
+    [ -z "$CLIENT" ] || sc stop "$CLIENT" || true
+    if [ ${#STARTED[@]} = 0 ]; then :
+    elif [ -n "$CLIENT" ] && others_playing; then
+        echo "Others are still playing, so the game stays up.  ./bf3 stop ends it."
+    else sc stop "${STARTED[@]}" || true; fi
+    [ -z "$LOGS" ] || kill "$LOGS" 2>/dev/null || true
+}
+
+# Run the client in the foreground, after the server if one is wanted here.
+run_client() {  # run_client <play|join> <title> [name]
+    local name="${3:-$(setting LOGIN_TOKEN)}" client server="bf3-$2-server@1.service"
+    [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || die "a name is letters, digits, _ . and -: '$name'"
+    client="bf3-$2-client@$name.service"
+    write_session
+    ! sc -q is-active "$client" || die "$name is already playing"
+
+    trap finish EXIT
+    trap 'exit 130' INT TERM HUP
+    locate "$2"
+    if [ "$1" = play ] && backend_is_here; then start_backend "$2"; fi
+    if backend_is_here; then
+        [ "$1" = play ] || [ "$FOUND" = 1 ] || die "no game found.  To host one: ./bf3 play $2"
+        [ "$1" = play ] || server=""
+    elif wait_game "$2"; then server=""
+    elif [ "$1" = join ]; then die "still no $2 game at $BLAZE_IP"
+    else echo "None came up, so this machine runs one for $BLAZE_IP."; fi
+
+    journalctl --user -f -n 0 -o short --no-hostname --user-unit=bf3-backend.service \
+        "--user-unit=bf3-$2-server@1.service" "--user-unit=$client" &
+    LOGS=$!
+    if [ -n "$server" ] && ! sc -q is-active "$server"; then
+        STARTED+=("$server")
+        sc start "$server"
+    fi
+    CLIENT="$client"
+    # In the background, because bash holds a trap back until the foreground ends.
+    sc start --wait "$client" &
+    wait $!
+}
+
+host() {  # host [title] [number]
+    locate "${1:-}"
+    if backend_is_here; then start_backend "${1:-}"; fi
+    if [ $# != 0 ]; then
+        sc start "bf3-$1-server@${2:-1}.service" || die "that did not start; see ./bf3 logs"
+    elif ! backend_is_here; then die "the backend is at $BLAZE_IP, not here"; fi
+    echo "Running, with the backend at $BLAZE_IP.  ./bf3 logs to watch, ./bf3 stop to stop."
+}
+
+# --- careers ------------------------------------------------------------------
+# With "auto", the ones of whoever played while this machine was the host.
+need_careers() {
+    BLAZE_IP="$(setting BLAZE_IP)"
+    [ "$BLAZE_IP" = auto ] || backend_is_here \
+        || die "the careers are at $BLAZE_IP, where the backend is.  Run this there."
+}
+
+backend() {  # the backend's own command line, on the careers volume
+    podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" \
+        -v bf3-blaze-data:/data localhost/bf3-backend "$@"
+}
+
+uninstall() {
+    local volumes=(bf3-alpha bf3-beta bf3-beta-server bf3-wine-data) reply
+    case "${1:-}" in
+    --careers) volumes+=(bf3-blaze-data) ;;
+    ?*) die "unknown option: $1" ;;
+    esac
+    echo "This removes the services, the images and these volumes: ${volumes[*]}"
+    [ "${1:-}" = --careers ] && echo "That includes everyone's career, and your settings."
+    read -rp "Go ahead? [y/N] " reply || true
+    [[ "$reply" = [yY]* ]] || die "nothing removed"
+
+    sc stop "${SERVICES[@]}" 2>/dev/null || true
+    rm -f "$UNITS" "$RUNTIME/bf3-session.env" "$RUNTIME/bf3-blaze.env"
+    sc daemon-reload
+    podman volume rm -f "${volumes[@]}"
+    podman rmi -i localhost/bf3-game localhost/bf3-backend localhost/bf3-installer
+    if [ "${1:-}" = --careers ]; then rm -rf "$CONFIG"
+    else echo "Careers (bf3-blaze-data) and settings ($CONFIG) are still there."; fi
+}
+
+command="${1:-help}"
+shift || true
+case "$command" in
+install)   install "$@" ;;
+play|join) title "${1:-}"; installed; run_client "$command" "$@" ;;
+host)      [ $# = 0 ] || title "$1"; installed; host "$@" ;;
+stop)      sc stop "${SERVICES[@]}" ;;
+logs)      exec journalctl --user -f -n 100 -o short --no-hostname "${SERVICES[@]/#/--user-unit=}" ;;
+stats)     installed; need_careers
+           case "${1:-}" in ""|--*) set -- summary "$@" ;; esac
+           backend --show "$@" ;;
+unlock)    [ $# -gt 0 ] || die "unlock whom?"
+           installed; need_careers; backend --unlock "$@" ;;
+uninstall) uninstall "$@" ;;
+help|-h|--help) usage ;;
+*)         usage >&2; exit 2 ;;
+esac

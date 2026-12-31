@@ -497,7 +497,7 @@ class SSLv3Server:
             # a byte never started a handshake, so calling one failed reads
             # as a broken redirector when nothing is wrong.  The launcher's
             # own readiness check is exactly this — wait_tcp in
-            # wine/entrypoint.sh opens /dev/tcp and drops it — so it fired
+            # game/launch.sh opens /dev/tcp and drops it — so it fired
             # on every single start.
             #
             # Anything that sent something first and then failed still gets a

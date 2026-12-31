@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
+import socket
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
@@ -209,6 +210,19 @@ class BlazeConnection:
         self.context.registry.remove_server(self.game_server)
         self.game_server = None
 
+    def release_player(self) -> None:
+        """Take whoever plays on this connection out of their game."""
+        player, self.player = self.player, None
+        if player is None:
+            return
+        registry = self.context.registry
+        server = registry.server(player.game_id)
+        if server is not None:
+            server.release_slot(player.persona_id)
+            if server.record_id:
+                self.context.storage.record_leave(server.record_id, player.persona_id)
+        registry.remove_player(player)
+
     def _on_disconnect(self) -> None:
         """Unhook this peer from the registry and close its bookkeeping.
 
@@ -219,19 +233,26 @@ class BlazeConnection:
         in the history, which is not worth taking the stop down with it.
         """
         try:
-            registry = self.context.registry
-            storage = self.context.storage
             self.release_game()
-            if self.player is not None:
-                server = registry.server(self.player.game_id)
-                if server is not None:
-                    server.release_slot(self.player.persona_id)
-                    if server.record_id:
-                        storage.record_leave(server.record_id, self.player.persona_id)
-                registry.remove_player(self.player)
-            registry.prune()
+            self.release_player()
+            self.context.registry.prune()
         except Exception:  # noqa: BLE001
             log.exception("recording the disconnect of %s failed", self.peer_label)
+
+
+def notice_dead_peers(sock: socket.socket) -> None:
+    """Have the kernel drop a peer that vanished without closing.
+
+    A machine that loses power or its wifi sends nothing, and a socket only
+    read from never finds out: its game would stay open, and matchmaking
+    would keep sending players there.
+    """
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 20)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+    # Milliseconds.  Also covers data we sent that is never acknowledged,
+    # during which keepalive itself is silent.
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 60_000)
 
 
 def may_be_dedicated_server(peer_ip: str) -> bool:
@@ -287,6 +308,7 @@ class ServerContext:
     async def start(self, role: Role, port: int) -> asyncio.AbstractServer:
         async def on_connect(reader: asyncio.StreamReader,
                              writer: asyncio.StreamWriter) -> None:
+            notice_dead_peers(writer.get_extra_info("socket"))
             connection = BlazeConnection(reader, writer, role, self)
             connection.role = role_for(role, connection.peer_ip)
             self._live[connection] = asyncio.current_task()

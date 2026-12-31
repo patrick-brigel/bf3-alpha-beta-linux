@@ -1,24 +1,20 @@
 #!/bin/sh
 # Fill the game volumes from the repack archive.
 #
-# Finds the archive, checks it, extracts each build straight into its own
-# volume, and deletes what the game never opens.  A marker file in each
-# volume makes a second run do nothing.
-#
-# Set BF3_REPACK_URL to download the archive; otherwise put it in
-# BF3_ARCHIVE_DIR yourself.
+# Checks the archive, extracts each build straight into its own volume, and
+# deletes what the game never opens.  A marker file in each volume makes a
+# second run do nothing.
 set -eu
 
-ARCHIVE_DIR=/archive
-PASSWORD="${BF3_REPACK_PASSWORD:-nchardcore}"
+ARCHIVE=/archive.7z
+PASSWORD=nchardcore
 
-# A complete copy of the AIO repack.  Checked whenever the archive has this
-# name, since a truncated one unpacks for gigabytes before failing.
-KNOWN_NAME='Battlefield 3 Alpha-Beta AIO Repack v3.7z'
+# A complete copy of the AIO repack.  Checked first, since a truncated one
+# unpacks for gigabytes before failing.
 KNOWN_SIZE=8456095543
 KNOWN_SHA256=786f1c808819ae7df943bcfd1a8a55468f29dbbc304711c82118db297f1c9146
 
-# stderr, because fetch() and archive_prefix() return their answer on stdout.
+# stderr, because archive_prefix() returns its answer on stdout.
 log() { echo "[install] $*" >&2; }
 die() { echo "[install] ERROR: $*" >&2; exit 1; }
 
@@ -60,68 +56,24 @@ already_installed() {
     [ -z "$missing" ]
 }
 
-find_archive() {
-    # For a split archive, 7z takes the .001 and finds the rest itself.
-    if [ -n "${BF3_ARCHIVE_NAME:-}" ]; then
-        printf '%s' "$ARCHIVE_DIR/$BF3_ARCHIVE_NAME"
-        return
-    fi
-    # By name first; an archive directory usually holds other .7z files too.
-    [ -f "$ARCHIVE_DIR/$KNOWN_NAME" ] && { printf '%s' "$ARCHIVE_DIR/$KNOWN_NAME"; return; }
-    for candidate in "$ARCHIVE_DIR"/*.7z.001 "$ARCHIVE_DIR"/*.7z; do
-        [ -f "$candidate" ] && { printf '%s' "$candidate"; return; }
-    done
-    printf ''
-}
-
-fetch() {
-    archive="$(find_archive)"
-    if [ -n "$archive" ]; then
-        log "using the archive already in $ARCHIVE_DIR: $(basename "$archive")"
-    else
-        [ -n "${BF3_REPACK_URL:-}" ] || die \
-"no archive in $ARCHIVE_DIR and BF3_REPACK_URL is not set.
-
-Either drop the repack's .7z there, or set BF3_REPACK_URL to where your copy
-lives.  Nothing is downloaded from a default location on purpose."
-        archive="$ARCHIVE_DIR/$(basename "${BF3_REPACK_URL%%\?*}")"
-        log "downloading to $archive"
-        curl -fL --retry 3 --retry-delay 5 -C - -o "$archive.part" "$BF3_REPACK_URL"
-        mv "$archive.part" "$archive"
-    fi
-
-    verify "$archive"
-    printf '%s' "$archive"
-}
-
 verify() {
-    archive="$1"
-    # Before the size check, so this skips both.
     if [ "${BF3_SKIP_CHECKSUM:-0}" = "1" ]; then
         log "not checking the archive (BF3_SKIP_CHECKSUM=1)"
         return
     fi
-    expected="${BF3_REPACK_SHA256:-}"
-    if [ -z "$expected" ] && [ "$(basename "$archive")" = "$KNOWN_NAME" ]; then
-        expected="$KNOWN_SHA256"
-        # Size first: catches an interrupted download without hashing 8 GB.
-        actual_size=$(wc -c < "$archive")
-        [ "$actual_size" = "$KNOWN_SIZE" ] || die \
-"$(basename "$archive") is $actual_size bytes, expected $KNOWN_SIZE.
-The download is incomplete — finish or redo it."
-    fi
-    if [ -z "$expected" ]; then
-        log "no checksum known for $(basename "$archive") — skipping the check"
-        return
-    fi
-    log "checking sha256 of $(basename "$archive") — about 20s for 8 GB"
-    actual=$(sha256sum < "$archive" | cut -d" " -f1)
-    [ "$actual" = "$expected" ] || die \
+    # Size first: catches an interrupted download without hashing 8 GB.
+    actual_size=$(wc -c < "$ARCHIVE")
+    [ "$actual_size" = "$KNOWN_SIZE" ] || die \
+"the archive is $actual_size bytes, expected $KNOWN_SIZE.
+The download is incomplete, or this is a different build.
+BF3_SKIP_CHECKSUM=1 skips the check."
+    log "checking sha256 — about 20s for 8 GB"
+    actual=$(sha256sum < "$ARCHIVE" | cut -d" " -f1)
+    [ "$actual" = "$KNOWN_SHA256" ] || die \
 "checksum mismatch.
-  expected $expected
+  expected $KNOWN_SHA256
   got      $actual
-The archive is incomplete or is a different build.  BF3_REPACK_SHA256
-overrides the expected value; BF3_SKIP_CHECKSUM=1 skips the check."
+The archive is damaged.  BF3_SKIP_CHECKSUM=1 skips the check."
     log "checksum ok"
 }
 
@@ -178,15 +130,19 @@ prune() {
     done
 }
 
-if already_installed && [ "${BF3_FORCE_INSTALL:-0}" != "1" ]; then
-    log "every volume is already populated — nothing to do"
-    log "(BF3_FORCE_INSTALL=1 to redo it)"
+if already_installed; then
+    log "the games are already installed"
     exit 0
 fi
 
-ARCHIVE="$(fetch)"
+[ -f "$ARCHIVE" ] || die \
+"the repack archive is not there.  Put
+  Battlefield 3 Alpha-Beta AIO Repack v3.7z
+in ~/Downloads, or say where it is: ./bf3 install /path/to/archive.7z"
+
+verify
 PREFIX="$(archive_prefix "$ARCHIVE")"
 [ -n "$PREFIX" ] && log "archive wraps everything in '$PREFIX'"
 extract "$ARCHIVE" "$PREFIX"
 prune
-log "done — the game volumes are ready"
+log "done — the games are installed"

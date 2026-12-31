@@ -496,7 +496,7 @@ async def _dropped(cert: Path, records: list, payload: bytes = b"",
 def test_a_port_probe_is_not_logged_as_a_failed_handshake(cert, caplog):
     """Connect, send nothing, close — which is what a readiness check does.
 
-    ``wait_tcp`` in ``wine/entrypoint.sh`` opens ``/dev/tcp`` on the
+    ``wait_blaze`` in ``game/launch.sh`` opens ``/dev/tcp`` on the
     redirector port and drops it, so this used to put a warning about a
     failed SSLv3 handshake in the log on every single start, which reads as
     a broken redirector when nothing is wrong.

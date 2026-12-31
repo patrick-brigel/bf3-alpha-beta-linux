@@ -80,6 +80,15 @@ async def silent_login(connection: BlazeConnection, packet: Packet) -> None:
         return
 
     account = connection.store.login(token)
+    earlier = connection.context.registry.player(account.persona_id)
+    if earlier is not None and earlier.connection not in (None, connection):
+        # One name is one player.  Left in place, the earlier session would
+        # free this one's slot when it ends.
+        log.warning("%r logged in again from %s; closing the session from %s. "
+                    "Two people need two names.", account.name,
+                    connection.peer_label, earlier.connection.peer_label)
+        earlier.connection.release_player()
+        earlier.connection.close()
     player = Player(
         persona_id=account.persona_id,
         user_id=account.persona_id,

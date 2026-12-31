@@ -10,7 +10,7 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
-from . import components  # noqa: F401  (registers the command handlers)
+from . import components, discover  # noqa: F401  (registers the command handlers)
 from .config import Config
 from .hub import Role, ServerContext
 from .redirector import Redirector
@@ -45,6 +45,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="give a player every attachment, weapon and rank "
                              "by setting their progression stats past every "
                              "unlock threshold, then exit")
+    parser.add_argument("--find", action="store_true",
+                        help="look for a backend on the local networks and "
+                             "exit: prints this machine's address, then the "
+                             "backend's, its open games of --title and its "
+                             "players if there is one")
+    parser.add_argument("--status", metavar="ADDRESS",
+                        help="print the open games of --title and the players "
+                             "of the backend at ADDRESS, then exit")
     return parser.parse_args(argv)
 
 
@@ -162,6 +170,21 @@ def show(config: Config, what: str, title: str | None = None) -> int:
     return 0
 
 
+def look(config: Config, address: str | None, title: str) -> int:
+    """Answer --status for one address, or --find for the whole network."""
+    port = config.client_port
+    if address:
+        found = asyncio.run(discover.ask(address, port, timeout=3.0))
+        if found is None:
+            return 1
+        print(found.games.get(title, 0), found.players)
+        return 0
+    found = asyncio.run(discover.find(discover.neighbours(), port, title))
+    print(discover.own_address(), *(
+        (found.address, found.games.get(title, 0), found.players) if found else ()))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
@@ -169,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, FileNotFoundError) as error:
         print(f"configuration error: {error}", file=sys.stderr)
         return 2
+
+    if args.find or args.status:
+        return look(config, args.status, args.title or "")
 
     if args.unlock or args.show:
         # These print their own output and want the log quiet.

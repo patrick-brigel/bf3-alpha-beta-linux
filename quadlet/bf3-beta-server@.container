@@ -1,0 +1,43 @@
+# The instance is the server's number: bf3-beta-server@2 is a second one, with
+# its own ports, wine prefix and instance directory.
+[Unit]
+Description=BF3 Open Beta dedicated server %i
+After=bf3-backend.service
+
+[Container]
+ContainerName=bf3-beta-server-%i
+Image=localhost/bf3-game
+Exec=beta-server
+Network=host
+UserNS=keep-id
+User=%U
+Group=%G
+# A 2011 binary parsing packets from strangers.  It gets no display, no GPU,
+# no audio and no install but its own.
+ReadOnly=true
+# exec because wine maps code out of here.
+Tmpfs=/tmp:rw,nosuid,nodev,exec,size=256m
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=512
+# EA's hostname is how the game finds the backend.  The rest fail fast on
+# loopback, which the game handles; a reply from today's EA it does not.
+AddHost=gosredirector.ea.com;bf3.gos.ea.com:${BLAZE_IP}
+AddHost=easo.ea.com;reports.tools.gos.ea.com;bf3-pc.fesl.ea.com;theater.dice.se;messaging.ea.com;tos.ea.com:127.0.0.1
+EnvironmentFile=%h/.config/bf3/bf3.env
+Environment=BLAZE_IP=${BLAZE_IP}
+Environment=SERVER_ID=%i
+Volume=bf3-beta-server:/bf3/BF3 Open Beta Servers
+Volume=bf3-wine-data:/data
+# The engine crashes past 32 hardware threads; wine counts them here.
+Volume=%h/.config/bf3/cpu-online:/sys/devices/system/cpu/online:ro,z
+
+[Service]
+# What the launcher exits with when it is stopped.
+SuccessExitStatus=143
+EnvironmentFile=%h/.config/bf3/bf3.env
+# Where the backend is this time; written by ./bf3.
+EnvironmentFile=-%t/bf3-blaze.env
+# Started means joinable.  The first start also builds a wine prefix.
+ExecStartPost=podman exec bf3-beta-server-%i launch.sh beta-ready
+TimeoutStartSec=15min

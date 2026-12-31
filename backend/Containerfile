@@ -1,5 +1,5 @@
 # Stdlib only, so there is nothing to install.
-FROM docker.io/library/python:3.12-alpine
+FROM docker.io/library/python:3-alpine
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

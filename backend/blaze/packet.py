@@ -50,6 +50,7 @@ class Component(IntEnum):
     CLUBS = 0x000B
     GAME_REPORTING = 0x001C
     MISC = 0x0801
+    DISCOVERY = 0x0BF3  # ours, not EA's; see blaze.discover
     USER_SESSIONS = 0x7802
 
 

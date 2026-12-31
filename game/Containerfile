@@ -1,0 +1,63 @@
+FROM docker.io/library/debian:13-slim AS tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc-mingw-w64-i686-win32 ca-certificates curl cabextract
+COPY restore.c /
+RUN i686-w64-mingw32-gcc -Os -s -mwindows -o /restore.exe /restore.c
+
+# Native d3dcompiler_43 for the clients, out of Microsoft's DirectX runtime;
+# wine's shader reflection is a stub.
+RUN curl -fsSL -o /directx.exe https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe \
+    && cabextract -qF Jun2010_D3DCompiler_43_x86.cab /directx.exe \
+    && cabextract -qLd /dll -F D3DCompiler_43.dll Jun2010_D3DCompiler_43_x86.cab \
+    && echo '2f23182ec6f4889397ac4bf03d62536136c5bdba825c7d2c4ef08c827f3a8a1c  /dll/d3dcompiler_43.dll' | sha256sum -c \
+    && rm /directx.exe
+
+# Direct3D 11 on Vulkan.
+ARG DXVK_VER=3.2.1
+RUN curl -fsSL "https://github.com/doitsujin/dxvk/releases/download/v${DXVK_VER}/dxvk-${DXVK_VER}.tar.gz" \
+    | tar -xz -C /dll --strip-components=2 --wildcards \
+        'dxvk-*/x32/d3d11.dll' 'dxvk-*/x32/d3d10core.dll' 'dxvk-*/x32/dxgi.dll'
+
+# 32-bit throughout, like both games, which saves a second wine and a second copy
+# of every library.  Debian, not Ubuntu: WineHQ stopped building i386 after
+# Ubuntu 25.04.
+FROM --platform=linux/386 docker.io/i386/debian:13-slim
+
+# ARG, so it stays out of the environment the game inherits.
+ARG DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8
+
+# The codename comes from the base image, so FROM is the only place it is
+# written down.
+#
+# There is no X server, no OpenGL and no X client library beyond what
+# wine-stable itself depends on: clients draw through wine's Wayland driver and
+# Vulkan, servers not at all.
+#
+# wine ships its DLLs with debug sections and its import libraries.  Every
+# prefix gets a copy of the DLLs, so stripping them saves the space each time.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl binutils-mingw-w64-i686 \
+    && install -d -m 0755 /etc/apt/keyrings \
+    && curl -fsSL -o /etc/apt/keyrings/winehq-archive.key \
+        https://dl.winehq.org/wine-builds/winehq.key \
+    && . /etc/os-release \
+    && curl -fsSL -o "/etc/apt/sources.list.d/winehq-$VERSION_CODENAME.sources" \
+        "https://dl.winehq.org/wine-builds/$ID/dists/$VERSION_CODENAME/winehq-$VERSION_CODENAME.sources" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        winehq-stable \
+        wayland-utils fonts-liberation \
+        mesa-vulkan-drivers libvulkan1 \
+        libfontconfig1 libfreetype6 libgnutls30t64 \
+    && rm /opt/wine-stable/lib/wine/*/*.a \
+    && find /opt/wine-stable/lib/wine/i386-windows -type f \
+        -exec i686-w64-mingw32-strip --strip-debug {} + \
+    && apt-get purge -y --auto-remove curl binutils-mingw-w64-i686 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0777 /data
+
+COPY --from=tools /restore.exe /dll/ /usr/local/lib/bf3/
+COPY --chmod=0755 launch.sh /usr/local/bin/
+
+ENTRYPOINT ["launch.sh"]

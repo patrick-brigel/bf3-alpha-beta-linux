@@ -70,6 +70,10 @@ async def resume_session(connection: BlazeConnection, packet: Packet) -> None:
         connection.fail(packet, 0x000B)
         connection.close()
         return
+    if player.connection is not None:
+        # The connection it left behind must not take the player with it.
+        player.connection.player = None
+        player.connection.close()
     player.connection = connection
     connection.player = player
     log.info("resumed session for %r", player.name)

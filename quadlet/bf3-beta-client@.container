@@ -1,0 +1,36 @@
+# The instance is the player's name.  Start it through ./bf3, which finds your
+# display and audio and writes them to bf3-session.env.
+[Unit]
+Description=BF3 Open Beta client for %i
+After=bf3-backend.service bf3-beta-server@1.service
+
+[Container]
+ContainerName=bf3-beta-client-%i
+Image=localhost/bf3-game
+Exec=beta-client
+Network=host
+UserNS=keep-id
+User=%U
+Group=%G
+# For the display and audio sockets, which must not be relabelled.
+SecurityLabelDisable=true
+# NVIDIA: replace with AddDevice=nvidia.com/gpu=all
+AddDevice=/dev/dri
+# See bf3-beta-server@.container.
+AddHost=gosredirector.ea.com;bf3.gos.ea.com:${BLAZE_IP}
+AddHost=easo.ea.com;reports.tools.gos.ea.com;bf3-pc.fesl.ea.com;theater.dice.se;messaging.ea.com;tos.ea.com:127.0.0.1
+EnvironmentFile=%h/.config/bf3/bf3.env
+Environment=BLAZE_IP=${BLAZE_IP}
+Environment=LOGIN_TOKEN=%i
+Volume=bf3-beta:/bf3/BF3 Open Beta Client
+Volume=bf3-wine-data:/data
+Volume=%h/.config/bf3/cpu-online:/sys/devices/system/cpu/online:ro
+PodmanArgs=$BF3_SESSION
+
+[Service]
+# What the launcher exits with when it is stopped.
+SuccessExitStatus=143
+EnvironmentFile=%h/.config/bf3/bf3.env
+# Where the backend is this time; written by ./bf3.
+EnvironmentFile=-%t/bf3-blaze.env
+EnvironmentFile=%t/bf3-session.env

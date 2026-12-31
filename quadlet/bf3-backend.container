@@ -1,0 +1,26 @@
+[Unit]
+Description=BF3 Blaze backend
+
+[Container]
+ContainerName=bf3-backend
+Image=localhost/bf3-backend
+# Host network: the backend reads real peer addresses to decide who may
+# register a game, and a bridge would hide them.
+Network=host
+UserNS=keep-id
+User=%U
+Group=%G
+# It listens on three ports and decodes whatever arrives, so it gets nothing
+# it does not need.  It writes only to /data and binds only above 1024.
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=128
+EnvironmentFile=%h/.config/bf3/bf3.env
+Environment=BLAZE_IP=${BLAZE_IP}
+Volume=bf3-blaze-data:/data
+
+[Service]
+EnvironmentFile=%h/.config/bf3/bf3.env
+# Where the backend is this time; written by ./bf3.
+EnvironmentFile=-%t/bf3-blaze.env

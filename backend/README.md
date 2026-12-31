@@ -5,9 +5,8 @@ against the protocol as the game actually speaks it. Pure Python 3 standard
 library: **no Wine, no Twisted, no OpenSSL, no Python 2, no compiled deps.**
 
 ```sh
-cd deploy
-podman compose --profile blaze up -d  # the backend on its own
-podman compose --profile alpha up     # backend + dedicated server + client
+./bf3 host         # the backend on its own
+./bf3 play alpha   # backend + dedicated server + client
 ```
 
 ## Why replace the original
@@ -46,6 +45,7 @@ id.
 | `blaze/sslv3.py` | Minimal SSL 3.0 server (RSA + RC4) for the redirector |
 | `blaze/redirector.py` | Port 42127: tells the game where the lobby is |
 | `blaze/hub.py` | Connections and command dispatch |
+| `blaze/discover.py` | Finds the other backends on the local networks |
 | `blaze/components/` | One module per Blaze component (auth, game, stats, …) |
 | `blaze/storage.py` | SQLite: accounts, stats, awards, settings, game history |
 | `blaze/state.py` | Live registry of players and games |
@@ -69,6 +69,8 @@ Most of it has both a flag and an environment variable:
 | `--unlock PLAYER` | | | Give a player every attachment, weapon and rank, then exit |
 | `--show WHAT` | | `summary` | `summary`, `players`, `games`, or a player's name |
 | `--title NAME` | | both | Limit `--show` and `--unlock` to `alpha` or `beta` |
+| `--find` | | | Print this machine's address and the backend found on the local networks, then exit |
+| `--status ADDRESS` | | | Print a backend's open games of `--title` and its players, then exit |
 | | `BLAZE_CERT` | `redirector.pem` in the state directory | The redirector's certificate, generated on first start |
 | | `BLAZE_REDIRECTOR_PORT` | 42127 | |
 | | `BLAZE_CLIENT_PORT` | 10041 | Where clients are sent |
@@ -120,7 +122,7 @@ A handler physically cannot reach another title's data: it is handed a
 ## Inspecting the database
 
 ```sh
-podman compose --profile blaze run --rm blaze --show patrick --title beta
+./bf3 stats patrick --title beta
 ```
 
 Players arrive named `username@machine`. A name matches either the whole thing
@@ -162,15 +164,12 @@ without sending `joinGame`. 1 is also what the repack's `.bat` files hardcode.
 ## Several servers at once
 
 One backend serves any number of dedicated servers, of either title. Each
-registers its own game on connect, and losing one leaves the others alone. A
-second server of the *same* title needs its own compose project (`-p`), or it
-takes over the first one's container.
+registers its own game on connect, and losing one leaves the others alone.
 
 ```sh
-podman compose --profile blaze up -d                                # one backend
-podman compose --profile beta-server up                             # game 2
-SERVER_ID=2 podman compose -p bf3-srv2 --profile beta-server up     # game 3
-SERVER_ID=1 podman compose --profile alpha-server up                # game 4, other title
+./bf3 host beta      # the backend, and game 2
+./bf3 host beta 2    # game 3
+./bf3 host alpha     # game 4, other title
 ```
 
 Connections are named by `ip:port` and peers report their build, SDK, platform
@@ -243,7 +242,7 @@ appears once its weapon's kill counter passes a threshold, a rank once the
 score does. Unlocking everything means putting those counters past every one.
 
 ```sh
-podman compose --profile blaze run --rm blaze --unlock patrick --title beta
+./bf3 unlock patrick --title beta
 ```
 
 It sets `sc_*` (score), `*__kwa_g` / `*__sw_g` (kills with a weapon, which gate
@@ -356,7 +355,7 @@ good half hour of your life if you have to find it twice.
 ## Tests
 
 ```sh
-cd blaze && pip install pytest && pytest -q
+cd backend && pip install pytest && pytest -q
 ```
 
 252 tests, none skipped. The interesting ones replay a **recorded session**
